@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/hyperledger/fabric/internal/cryptogen/ca"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
 	fabricmsp "github.com/hyperledger/fabric/msp"
@@ -139,7 +140,11 @@ func GenerateLocalMSP(
 	*/
 
 	// generate private key
-	tlsPrivKey, err := csp.GeneratePrivateKey(tlsDir, keyAlg)
+	tlsKeyAlg := keyAlg
+	if tlsKeyAlg == "mldsa44" {
+		tlsKeyAlg = "ecdsa"
+	}
+	tlsPrivKey, err := csp.GeneratePrivateKey(tlsDir, tlsKeyAlg)
 	if err != nil {
 		return err
 	}
@@ -281,6 +286,8 @@ func getPublicKey(priv crypto.PrivateKey) crypto.PublicKey {
 	case *ecdsa.PrivateKey:
 		return &kk.PublicKey
 	case ed25519.PrivateKey:
+		return kk.Public()
+	case *mldsa44.PrivateKey:
 		return kk.Public()
 	default:
 		panic("unsupported key algorithm")

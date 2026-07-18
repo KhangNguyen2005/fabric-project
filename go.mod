@@ -8,6 +8,7 @@ require (
 	github.com/VictoriaMetrics/fastcache v1.12.2
 	github.com/bits-and-blooms/bitset v1.20.0
 	github.com/cheggaaa/pb/v3 v3.1.5
+	github.com/cloudflare/circl v1.6.4
 	github.com/davecgh/go-spew v1.1.1
 	github.com/expr-lang/expr v1.17.8
 	github.com/go-kit/kit v0.13.0
@@ -126,3 +127,5 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace github.com/hyperledger/fabric-lib-go => github.com/rstutsman/fabric-lib-go v1.1.4-0.20260718220411-d4f8931b32fb

@@ -28,6 +28,7 @@ const (
 	defaultCNTemplate       = "{{.Hostname}}.{{.Domain}}"
 	ECDSA                   = "ecdsa"
 	ED25519                 = "ed25519"
+	MLDSA44                 = "mldsa44"
 )
 
 type HostnameData struct {
@@ -152,7 +153,7 @@ PeerOrgs:
     #                 NOTE: Two implicit entries are created for you:
     #                     - {{ .CommonName }}
     #                     - {{ .Hostname }}
-    #   PublicKeyAlgorithm: Nodes' key algorithm ("ecdsa" or "ed25519")
+    #   PublicKeyAlgorithm: Nodes' enrollment signing algorithm ("ecdsa", "ed25519", or "mldsa44")
     # ---------------------------------------------------------------------------
     # Specs:
     #   - Hostname: foo # implicitly "foo.org1.example.com"
@@ -174,7 +175,7 @@ PeerOrgs:
     # You may override the number of nodes (Count), the starting index (Start)
     # or the template used to construct the name (Hostname).
     #
-    # PublicKeyAlgorithm: Hosts' key algorithm ("ecdsa" or "ed25519")
+    # PublicKeyAlgorithm: Hosts' enrollment signing algorithm ("ecdsa", "ed25519", or "mldsa44")
     #
     # Note: Template and Specs are not mutually exclusive.  You may define both
     # sections and the aggregate nodes will be created for you.  Take care with
@@ -192,7 +193,7 @@ PeerOrgs:
     # "Users"
     # ---------------------------------------------------------------------------
     # Count: The number of user accounts _in addition_ to Admin
-    # PublicKeyAlgorithm: Users' key algorithm ("ecdsa" or "ed25519")
+    # PublicKeyAlgorithm: Users' enrollment signing algorithm ("ecdsa", "ed25519", or "mldsa44")
     # ---------------------------------------------------------------------------
     Users:
       Count: 1

@@ -10,6 +10,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"crypto/x509"
+	"encoding/pem"
+
+	"github.com/hyperledger/fabric-lib-go/bccsp/sw"
 	"github.com/hyperledger/fabric/internal/cryptogen/ca"
 	"github.com/hyperledger/fabric/internal/cryptogen/msp"
 	fabricmsp "github.com/hyperledger/fabric/msp"
@@ -29,6 +33,7 @@ const (
 	testPostalCode         = "123456"
 	ECDSA                  = "ecdsa"
 	ED25519                = "ed25519"
+	MLDSA44                = "mldsa44"
 )
 
 var testDir = filepath.Join(os.TempDir(), "msp-test")
@@ -126,6 +131,39 @@ func TestGenerateLocalMSPWithNodeOU(t *testing.T) {
 
 func TestGenerateLocalMSPWithoutNodeOU(t *testing.T) {
 	testGenerateLocalMSP(t, false)
+}
+
+func TestGenerateAndUseMLDSA44LocalMSP(t *testing.T) {
+	baseDir := t.TempDir()
+	signCA, err := ca.NewCA(filepath.Join(baseDir, "ca"), testCAOrg, testCAName, testCountry, testProvince, testLocality, testOrganizationalUnit, testStreetAddress, testPostalCode, ECDSA)
+	require.NoError(t, err)
+	tlsCA, err := ca.NewCA(filepath.Join(baseDir, "tlsca"), testCAOrg, "tls"+testCAName, testCountry, testProvince, testLocality, testOrganizationalUnit, testStreetAddress, testPostalCode, ECDSA)
+	require.NoError(t, err)
+
+	err = msp.GenerateLocalMSP(baseDir, testName, nil, signCA, tlsCA, msp.PEER, true, MLDSA44)
+	require.NoError(t, err)
+
+	config, err := fabricmsp.GetLocalMspConfig(filepath.Join(baseDir, "msp"), nil, "MLDSAOrg")
+	require.NoError(t, err)
+	keyStore, err := sw.NewFileBasedKeyStore(nil, filepath.Join(baseDir, "msp", "keystore"), false)
+	require.NoError(t, err)
+	provider, err := fabricmsp.NewBccspMspWithKeyStore(fabricmsp.MSPv3_0, keyStore, nil)
+	require.NoError(t, err)
+	require.NoError(t, provider.Setup(config))
+	identity, err := provider.GetDefaultSigningIdentity()
+	require.NoError(t, err)
+	message := []byte("Fabric endorsement payload")
+	signature, err := identity.Sign(message)
+	require.NoError(t, err)
+	require.NoError(t, identity.GetPublicVersion().Verify(message, signature))
+	require.NoError(t, identity.Validate())
+
+	tlsPEM, err := os.ReadFile(filepath.Join(baseDir, "tls", "server.crt"))
+	require.NoError(t, err)
+	tlsBlock, _ := pem.Decode(tlsPEM)
+	tlsCert, err := x509.ParseCertificate(tlsBlock.Bytes)
+	require.NoError(t, err)
+	require.Equal(t, x509.ECDSA, tlsCert.PublicKeyAlgorithm)
 }
 
 func testGenerateVerifyingMSP(t *testing.T, nodeOUs bool) {

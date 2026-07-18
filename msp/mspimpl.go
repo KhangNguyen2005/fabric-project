@@ -202,7 +202,7 @@ func (msp *bccspmsp) getIdentityFromConf(idBytes []byte) (Identity, bccsp.Key, e
 	}
 
 	// get the public key in the right format
-	certPubK, err := msp.bccsp.KeyImport(cert, &bccsp.X509PublicKeyImportOpts{Temporary: true})
+	certPubK, err := msp.importIdentityPublicKey(cert)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -239,7 +239,15 @@ func (msp *bccspmsp) getSigningIdentityFromConf(sidInfo *m.SigningIdentityInfo) 
 		if pemKey == nil {
 			return nil, errors.Errorf("%s: wrong PEM encoding", sidInfo.PrivateSigner.KeyIdentifier)
 		}
-		privKey, err = msp.bccsp.KeyImport(pemKey.Bytes, &bccsp.ECDSAPrivateKeyImportOpts{Temporary: true})
+		algorithm, _, found, extensionErr := alternatePublicKey(idPub.(*identity).cert)
+		if extensionErr != nil {
+			return nil, extensionErr
+		}
+		if found && algorithm == bccsp.MLDSA44 {
+			privKey, err = msp.bccsp.KeyImport(pemKey.Bytes, &bccsp.MLDSA44PrivateKeyImportOpts{Temporary: true})
+		} else {
+			privKey, err = msp.bccsp.KeyImport(pemKey.Bytes, &bccsp.ECDSAPrivateKeyImportOpts{Temporary: true})
+		}
 		if err != nil {
 			return nil, errors.WithMessage(err, "getIdentityFromBytes error: Failed to import EC private key")
 		}
@@ -422,7 +430,7 @@ func (msp *bccspmsp) deserializeIdentityInternal(serializedIdentity []byte) (Ide
 	// We can't do it yet because there is no standardized way
 	// (yet) to encode the MSP ID into the x.509 body of a cert
 
-	pub, err := msp.bccsp.KeyImport(cert, &bccsp.X509PublicKeyImportOpts{Temporary: true})
+	pub, err := msp.importIdentityPublicKey(cert)
 	if err != nil {
 		return nil, errors.WithMessage(err, "failed to import certificate's public key")
 	}

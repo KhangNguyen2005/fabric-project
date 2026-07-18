@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +28,7 @@ import (
 const (
 	ECDSA   = "ecdsa"
 	ED25519 = "ed25519"
+	MLDSA44 = "mldsa44"
 )
 
 func TestLoadPrivateKey(t *testing.T) {
@@ -79,7 +81,7 @@ func TestLoadPrivateKey_BadPEM(t *testing.T) {
 		{
 			name:   "not EC key",
 			data:   pkcs8RSAPem,
-			errMsg: fmt.Sprintf("%s: pem bytes do not contain an ECDSA nor ed25519 private key", badPEMFile),
+			errMsg: fmt.Sprintf("%s: pem bytes do not contain an ECDSA, Ed25519, or ML-DSA-44 private key", badPEMFile),
 		},
 		{
 			name:   "not PKCS8 encoded",
@@ -115,6 +117,21 @@ func TestGeneratePrivateKey(t *testing.T) {
 
 	_, err = csp.GeneratePrivateKey("notExist", ECDSA)
 	require.Contains(t, err.Error(), "no such file or directory")
+}
+
+func TestMLDSA44PrivateKeyRoundTrip(t *testing.T) {
+	testDir := t.TempDir()
+	generated, err := csp.GeneratePrivateKey(testDir, MLDSA44)
+	require.NoError(t, err)
+	loaded, err := csp.LoadPrivateKey(testDir)
+	require.NoError(t, err)
+	require.True(t, generated.(*mldsa44.PrivateKey).Equal(loaded))
+
+	message := []byte("cryptogen ML-DSA signing")
+	signer := &csp.MLDSA44Signer{PrivateKey: generated.(*mldsa44.PrivateKey)}
+	signature, err := signer.Sign(rand.Reader, message, nil)
+	require.NoError(t, err)
+	require.True(t, mldsa44.Verify(signer.Public().(*mldsa44.PublicKey), message, nil, signature))
 }
 
 func TestECDSASigner(t *testing.T) {

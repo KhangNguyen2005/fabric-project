@@ -9,6 +9,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -22,7 +23,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
+	fabricmsp "github.com/hyperledger/fabric/msp"
 	"github.com/pkg/errors"
 )
 
@@ -53,6 +57,9 @@ func NewCA(
 	keyAlg string,
 ) (*CA, error) {
 	var ca *CA
+	if keyAlg == "mldsa44" {
+		return nil, errors.New("ML-DSA-44 is supported for enrollment signing keys, not CA keys")
+	}
 
 	err := os.MkdirAll(baseDir, 0o755)
 	if err != nil {
@@ -141,6 +148,18 @@ func (ca *CA) SignCertificate(
 	subject.OrganizationalUnit = append(subject.OrganizationalUnit, orgUnits...)
 
 	template.Subject = subject
+	if key, ok := pub.(*mldsa44.PublicKey); ok {
+		extension, err := fabricmsp.NewAlternatePublicKeyExtension(bccsp.MLDSA44, key.Bytes())
+		if err != nil {
+			return nil, err
+		}
+		template.ExtraExtensions = append(template.ExtraExtensions, extension)
+		certificateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		pub = &certificateKey.PublicKey
+	}
 	for _, san := range alternateNames {
 		// try to parse as an IP address first
 		ip := net.ParseIP(san)
@@ -180,6 +199,8 @@ func computeSKI(privKey crypto.PrivateKey) ([]byte, error) {
 		raw = ecdhKey.Bytes()
 	case ed25519.PrivateKey:
 		raw = kk.Public().(ed25519.PublicKey)
+	case *mldsa44.PrivateKey:
+		raw = kk.Public().(*mldsa44.PublicKey).Bytes()
 	default:
 	}
 
@@ -291,6 +312,8 @@ func getPublicKey(priv crypto.PrivateKey) crypto.PublicKey {
 		return &kk.PublicKey
 	case ed25519.PrivateKey:
 		return kk.Public()
+	case *mldsa44.PrivateKey:
+		return kk.Public()
 	default:
 		panic("unsupported key algorithm")
 	}
@@ -306,6 +329,8 @@ func GetSignerFromPrivateKey(priv crypto.PrivateKey) crypto.Signer {
 		return &csp.ED25519Signer{
 			PrivateKey: kk,
 		}
+	case *mldsa44.PrivateKey:
+		return &csp.MLDSA44Signer{PrivateKey: kk}
 	default:
 		panic("unsupported key algorithm")
 	}

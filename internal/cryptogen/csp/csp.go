@@ -20,11 +20,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/pkg/errors"
 )
 
 // LoadPrivateKey loads a private key from a file in keystorePath.  It looks
-// for a file ending in "_sk" and expects a PEM-encoded PKCS8 EC private key.
+// for a file ending in "_sk" and expects a supported PEM-encoded private key.
 func LoadPrivateKey(keystorePath string) (crypto.PrivateKey, error) {
 	var priv crypto.PrivateKey
 
@@ -60,6 +61,14 @@ func parsePrivateKeyPEM(rawKey []byte) (crypto.PrivateKey, error) {
 		return nil, errors.New("bytes are not PEM encoded")
 	}
 
+	if block.Type == "ML-DSA-44 PRIVATE KEY" {
+		key := &mldsa44.PrivateKey{}
+		if err := key.UnmarshalBinary(block.Bytes); err != nil {
+			return nil, errors.WithMessage(err, "invalid packed ML-DSA-44 private key")
+		}
+		return key, nil
+	}
+
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		return nil, errors.WithMessage(err, "pem bytes are not PKCS8 encoded ")
@@ -68,14 +77,14 @@ func parsePrivateKeyPEM(rawKey []byte) (crypto.PrivateKey, error) {
 	_, isEcdsa := key.(*ecdsa.PrivateKey)
 	_, isEd25519 := key.(ed25519.PrivateKey)
 	if !isEcdsa && !isEd25519 {
-		return nil, errors.New("pem bytes do not contain an ECDSA nor ed25519 private key")
+		return nil, errors.New("pem bytes do not contain an ECDSA, Ed25519, or ML-DSA-44 private key")
 	}
 
 	return key, nil
 }
 
-// GeneratePrivateKey creates an ecdsa private key using a P-256 curve or an ed25519 key
-// and stores it in keystorePath.
+// GeneratePrivateKey creates an ECDSA P-256, Ed25519, or ML-DSA-44 private
+// key and stores it in keystorePath.
 func GeneratePrivateKey(keystorePath string, keyAlg string) (crypto.PrivateKey, error) {
 	var priv crypto.PrivateKey
 	var err error
@@ -85,19 +94,25 @@ func GeneratePrivateKey(keystorePath string, keyAlg string) (crypto.PrivateKey, 
 		priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	case "ed25519":
 		_, priv, err = ed25519.GenerateKey(rand.Reader)
+	case "mldsa44":
+		_, priv, err = mldsa44.GenerateKey(rand.Reader)
 	default:
-		err = errors.WithMessagef(err, "Unsupported key algorithm: %s", keyAlg)
+		err = errors.Errorf("unsupported key algorithm: %s", keyAlg)
 	}
 	if err != nil {
 		return nil, errors.WithMessage(err, "failed to generate private key")
 	}
 
-	pkcs8Encoded, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return nil, errors.WithMessage(err, "failed to marshal private key")
+	var pemEncoded []byte
+	if key, ok := priv.(*mldsa44.PrivateKey); ok {
+		pemEncoded = pem.EncodeToMemory(&pem.Block{Type: "ML-DSA-44 PRIVATE KEY", Bytes: key.Bytes()})
+	} else {
+		pkcs8Encoded, marshalErr := x509.MarshalPKCS8PrivateKey(priv)
+		if marshalErr != nil {
+			return nil, errors.WithMessage(marshalErr, "failed to marshal private key")
+		}
+		pemEncoded = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Encoded})
 	}
-
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Encoded})
 
 	keyFile := filepath.Join(keystorePath, "priv_sk")
 	err = os.WriteFile(keyFile, pemEncoded, 0o600)
@@ -170,6 +185,16 @@ type ECDSASignature struct {
 
 type ED25519Signer struct {
 	PrivateKey ed25519.PrivateKey
+}
+
+type MLDSA44Signer struct {
+	PrivateKey *mldsa44.PrivateKey
+}
+
+func (s *MLDSA44Signer) Public() crypto.PublicKey { return s.PrivateKey.Public() }
+
+func (s *MLDSA44Signer) Sign(rand io.Reader, msg []byte, opts crypto.SignerOpts) ([]byte, error) {
+	return s.PrivateKey.Sign(rand, msg, opts)
 }
 
 // Public returns the ed25519.PublicKey associated with PrivateKey.

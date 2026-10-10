@@ -43,8 +43,9 @@ func TestAlternatePublicKeyVariants(t *testing.T) {
 			require.Equal(t, a.Name, name)
 			require.Equal(t, raw, decoded)
 
-			// New certificate algorithms must fail explicitly until BCCSP supports them.
+			// Every certificate variant can now be imported by software BCCSP.
 			_, err = m.importIdentityPublicKey(cert)
+			require.NoError(t, err)
 			if a.Name == "MLDSA44" {
 				require.NoError(t, err)
 				legacy := struct {
@@ -55,8 +56,6 @@ func TestAlternatePublicKeyVariants(t *testing.T) {
 				oldDER, err := asn1.Marshal(legacy)
 				require.NoError(t, err)
 				require.Equal(t, oldDER, ext.Value)
-			} else {
-				require.ErrorContains(t, err, "recognized but not supported by this BCCSP provider")
 			}
 			_, err = NewAlternatePublicKeyExtension(a.Name, raw[:len(raw)-1])
 			require.Error(t, err)

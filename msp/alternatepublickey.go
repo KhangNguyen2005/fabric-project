@@ -102,11 +102,6 @@ func (msp *bccspmsp) importIdentityPublicKey(cert *x509.Certificate) (bccsp.Key,
 	if !found {
 		return msp.bccsp.KeyImport(cert, &bccsp.X509PublicKeyImportOpts{Temporary: true})
 	}
-	switch algorithm {
-	case bccsp.MLDSA44:
-		return msp.bccsp.KeyImport(raw, &bccsp.MLDSA44PublicKeyImportOpts{Temporary: true})
-	default:
-		// Certificate support does not imply that BCCSP can use this key yet.
-		return nil, errors.Errorf("alternate public key algorithm %q is recognized but not supported by this BCCSP provider", algorithm)
-	}
+	// Import the exact variant bound into the enrollment certificate.
+	return msp.bccsp.KeyImport(raw, &bccsp.PQPublicKeyImportOpts{Scheme: algorithm, Temporary: true})
 }

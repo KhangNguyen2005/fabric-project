@@ -6,6 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 package msp_test
 
 import (
+	"encoding"
+	mspproto "github.com/hyperledger/fabric-protos-go-apiv2/msp"
+	"google.golang.org/protobuf/proto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -278,6 +281,81 @@ func TestPQEnrollmentKeepsTLSClassical(t *testing.T) {
 			for _, ext := range cert.Extensions {
 				require.NotEqual(t, "2.5.29.72", ext.Id.String())
 			}
+		})
+	}
+}
+
+// Exercise persisted keys, public-only verification, and embedded key validation.
+func TestPQMSPSigningAfterReload(t *testing.T) {
+	for _, a := range pq.Algorithms() {
+		t.Run(a.Name, func(t *testing.T) {
+			base := t.TempDir()
+			signCA, err := ca.NewCA(filepath.Join(base, "ca"), testCAOrg, testCAName, testCountry, testProvince, testLocality, testOrganizationalUnit, testStreetAddress, testPostalCode, ECDSA)
+			require.NoError(t, err)
+			require.NoError(t, msp.GenerateLocalMSP(base, testName, nil, signCA, signCA, msp.PEER, true, a.Name))
+			config, err := fabricmsp.GetLocalMspConfig(filepath.Join(base, "msp"), nil, "PQOrg")
+			require.NoError(t, err)
+			ks, err := sw.NewFileBasedKeyStore(nil, filepath.Join(base, "msp", "keystore"), false)
+			require.NoError(t, err)
+			local, err := fabricmsp.NewBccspMspWithKeyStore(fabricmsp.MSPv3_0, ks, nil)
+			require.NoError(t, err)
+			require.NoError(t, local.Setup(config))
+			identity, err := local.GetDefaultSigningIdentity()
+			require.NoError(t, err)
+			msg := []byte("PQ endorsement message")
+			sig, err := identity.Sign(msg)
+			require.NoError(t, err)
+			serialized, err := identity.Serialize()
+			require.NoError(t, err)
+			var inner mspproto.FabricMSPConfig
+			require.NoError(t, proto.Unmarshal(config.Config, &inner))
+			inner.SigningIdentity = nil
+			verifierConfig := proto.Clone(config).(*mspproto.MSPConfig)
+			verifierConfig.Config, err = proto.Marshal(&inner)
+			require.NoError(t, err)
+			verifier, err := fabricmsp.NewBccspMspWithKeyStore(fabricmsp.MSPv3_0, sw.NewDummyKeyStore(), nil)
+			require.NoError(t, err)
+			require.NoError(t, verifier.Setup(verifierConfig))
+			public, err := verifier.DeserializeIdentity(serialized)
+			require.NoError(t, err)
+			require.NoError(t, public.Validate())
+			require.NoError(t, public.Verify(msg, sig))
+			require.Error(t, public.Verify([]byte("tampered"), sig))
+			// A dummy keystore forces the KeyMaterial fallback during MSP setup.
+			require.NoError(t, proto.Unmarshal(config.Config, &inner))
+			files, err := os.ReadDir(filepath.Join(base, "msp", "keystore"))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			material, err := os.ReadFile(filepath.Join(base, "msp", "keystore", files[0].Name()))
+			require.NoError(t, err)
+			inner.SigningIdentity.PrivateSigner = &mspproto.KeyInfo{KeyMaterial: material}
+			setupEmbedded := func() (fabricmsp.MSP, error) {
+				embedded := proto.Clone(config).(*mspproto.MSPConfig)
+				embedded.Config, err = proto.Marshal(&inner)
+				require.NoError(t, err)
+				provider, err := fabricmsp.NewBccspMspWithKeyStore(fabricmsp.MSPv3_0, sw.NewDummyKeyStore(), nil)
+				require.NoError(t, err)
+				return provider, provider.Setup(embedded)
+			}
+			embedded, err := setupEmbedded()
+			require.NoError(t, err)
+			embeddedSigner, err := embedded.GetDefaultSigningIdentity()
+			require.NoError(t, err)
+			sig, err = embeddedSigner.Sign(msg)
+			require.NoError(t, err)
+			require.NoError(t, public.Verify(msg, sig))
+			wrong, err := a.GenerateKey()
+			require.NoError(t, err)
+			raw, err := wrong.(encoding.BinaryMarshaler).MarshalBinary()
+			require.NoError(t, err)
+			inner.SigningIdentity.PrivateSigner.KeyMaterial = pem.EncodeToMemory(&pem.Block{Type: a.PEMType(), Bytes: raw})
+			_, err = setupEmbedded()
+			require.ErrorContains(t, err, "does not match enrollment certificate")
+			block, _ := pem.Decode(material)
+			block.Type = "WRONG PRIVATE KEY"
+			inner.SigningIdentity.PrivateSigner.KeyMaterial = pem.EncodeToMemory(block)
+			_, err = setupEmbedded()
+			require.ErrorContains(t, err, "PEM label does not match")
 		})
 	}
 }

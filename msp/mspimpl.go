@@ -18,6 +18,7 @@ import (
 
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
+	"github.com/hyperledger/fabric-lib-go/bccsp/pq"
 	"github.com/hyperledger/fabric-lib-go/bccsp/signer"
 	"github.com/hyperledger/fabric-lib-go/bccsp/sw"
 	"github.com/hyperledger/fabric-lib-go/bccsp/utils"
@@ -243,16 +244,25 @@ func (msp *bccspmsp) getSigningIdentityFromConf(sidInfo *m.SigningIdentityInfo) 
 		if extensionErr != nil {
 			return nil, extensionErr
 		}
-		if found && algorithm == bccsp.MLDSA44 {
-			privKey, err = msp.bccsp.KeyImport(pemKey.Bytes, &bccsp.MLDSA44PrivateKeyImportOpts{Temporary: true})
+		if found {
+			a, ok := pq.Lookup(algorithm)
+			// Reject a label that disagrees with the certificate's exact variant.
+			if !ok || pemKey.Type != a.PEMType() {
+				return nil, errors.New("private key PEM label does not match enrollment certificate")
+			}
+			privKey, err = msp.bccsp.KeyImport(pemKey.Bytes, &bccsp.PQPrivateKeyImportOpts{Scheme: algorithm, Temporary: true})
 		} else {
 			privKey, err = msp.bccsp.KeyImport(pemKey.Bytes, &bccsp.ECDSAPrivateKeyImportOpts{Temporary: true})
 		}
 		if err != nil {
-			return nil, errors.WithMessage(err, "getIdentityFromBytes error: Failed to import EC private key")
+			return nil, errors.WithMessage(err, "getIdentityFromBytes error: Failed to import private key")
 		}
 	}
 
+	// A loaded or embedded key must belong to this enrollment identity.
+	if !privKey.Private() || !bytes.Equal(privKey.SKI(), pubKey.SKI()) {
+		return nil, errors.New("signing private key does not match enrollment certificate")
+	}
 	// get the peer signer
 	peerSigner, err := signer.New(msp.bccsp, privKey)
 	if err != nil {

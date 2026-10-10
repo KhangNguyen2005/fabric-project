@@ -128,4 +128,5 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/hyperledger/fabric-lib-go => github.com/rstutsman/fabric-lib-go v1.1.4-0.20260718220411-d4f8931b32fb
+// Local PQ development; regenerate vendor after changing this library.
+replace github.com/hyperledger/fabric-lib-go => ../fabric-lib-go

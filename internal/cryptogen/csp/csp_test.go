@@ -6,12 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 package csp_test
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding"
 	"encoding/asn1"
 	"encoding/pem"
 	"fmt"
@@ -21,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
 	"github.com/stretchr/testify/require"
 )
@@ -81,7 +84,7 @@ func TestLoadPrivateKey_BadPEM(t *testing.T) {
 		{
 			name:   "not EC key",
 			data:   pkcs8RSAPem,
-			errMsg: fmt.Sprintf("%s: pem bytes do not contain an ECDSA, Ed25519, or ML-DSA-44 private key", badPEMFile),
+			errMsg: fmt.Sprintf("%s: pem bytes do not contain an ECDSA, Ed25519, or supported PQ private key", badPEMFile),
 		},
 		{
 			name:   "not PKCS8 encoded",
@@ -194,4 +197,41 @@ func checkForFile(file string) bool {
 		return false
 	}
 	return true
+}
+
+func TestPQPrivateKeyRoundTrip(t *testing.T) {
+	for _, a := range pq.Algorithms() {
+		t.Run(a.Name, func(t *testing.T) {
+			dir := t.TempDir()
+			generated, err := csp.GeneratePrivateKey(dir, a.Name)
+			require.NoError(t, err)
+			loaded, err := csp.LoadPrivateKey(dir)
+			require.NoError(t, err)
+			_, expected, err := pq.MarshalPublicKey(generated.(crypto.Signer).Public())
+			require.NoError(t, err)
+			// Check the secret bytes too: matching public keys alone is insufficient.
+			originalPrivate, err := generated.(encoding.BinaryMarshaler).MarshalBinary()
+			require.NoError(t, err)
+			loadedPrivate, err := loaded.(encoding.BinaryMarshaler).MarshalBinary()
+			require.NoError(t, err)
+			require.Equal(t, originalPrivate, loadedPrivate)
+			actual, raw, err := pq.MarshalPublicKey(loaded.(crypto.Signer).Public())
+			require.NoError(t, err)
+			require.Equal(t, a.Name, actual.Name)
+			require.Equal(t, expected, raw)
+			file := filepath.Join(dir, "priv_sk")
+			stored, err := os.ReadFile(file)
+			require.NoError(t, err)
+			block, _ := pem.Decode(stored)
+			require.Equal(t, a.PEMType(), block.Type)
+			info, err := os.Stat(file)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			// Truncated private keys must not load under a valid algorithm label.
+			block.Bytes = block.Bytes[:len(block.Bytes)-1]
+			require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(block), 0o600))
+			_, err = csp.LoadPrivateKey(dir)
+			require.Error(t, err)
+		})
+	}
 }

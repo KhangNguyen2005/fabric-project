@@ -6,6 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 package ca_test
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"net"
@@ -13,8 +15,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/hyperledger/fabric/internal/cryptogen/ca"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
+	fabricmsp "github.com/hyperledger/fabric/msp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -250,4 +254,47 @@ func checkForFile(file string) bool {
 		return false
 	}
 	return true
+}
+
+func TestPQEnrollmentCertificates(t *testing.T) {
+	issuer, err := ca.NewCA(t.TempDir(), "Example", "ca", "", "", "", "", "", "", ECDSA)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(issuer.SignCert)
+	for _, a := range pq.Algorithms() {
+		t.Run(a.Name, func(t *testing.T) {
+			dir := t.TempDir()
+			key, err := csp.GeneratePrivateKey(dir, a.Name)
+			require.NoError(t, err)
+			cert, err := issuer.SignCertificate(dir, "peer", []string{"peer"}, nil,
+				key.(crypto.Signer).Public(), x509.KeyUsageDigitalSignature, nil)
+			require.NoError(t, err)
+			require.Equal(t, x509.ECDSA, cert.PublicKeyAlgorithm)
+			require.NoError(t, cert.CheckSignatureFrom(issuer.SignCert))
+			_, err = cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+			require.NoError(t, err)
+			_, raw, err := pq.MarshalPublicKey(key.(crypto.Signer).Public())
+			require.NoError(t, err)
+			expected, err := fabricmsp.NewAlternatePublicKeyExtension(a.Name, raw)
+			require.NoError(t, err)
+			count := 0
+			for _, ext := range cert.Extensions {
+				if ext.Id.Equal(expected.Id) {
+					require.Equal(t, expected, ext)
+					count++
+				}
+			}
+			require.Equal(t, 1, count)
+			// Alter the actual signed certificate bytes, not its parsed Go fields.
+			tampered := append([]byte(nil), cert.Raw...)
+			offset := bytes.Index(tampered, expected.Value)
+			require.NotEqual(t, -1, offset)
+			tampered[offset+len(expected.Value)-1] ^= 1
+			changed, err := x509.ParseCertificate(tampered)
+			require.NoError(t, err)
+			require.Error(t, changed.CheckSignatureFrom(issuer.SignCert))
+			_, err = ca.NewCA(t.TempDir(), "Example", "ca", "", "", "", "", "", "", a.Name)
+			require.ErrorContains(t, err, "not CA keys")
+		})
+	}
 }

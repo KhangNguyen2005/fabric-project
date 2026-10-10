@@ -12,6 +12,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding"
 	"encoding/asn1"
 	"encoding/pem"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/pkg/errors"
 )
 
@@ -61,12 +63,15 @@ func parsePrivateKeyPEM(rawKey []byte) (crypto.PrivateKey, error) {
 		return nil, errors.New("bytes are not PEM encoded")
 	}
 
-	if block.Type == "ML-DSA-44 PRIVATE KEY" {
-		key := &mldsa44.PrivateKey{}
-		if err := key.UnmarshalBinary(block.Bytes); err != nil {
-			return nil, errors.WithMessage(err, "invalid packed ML-DSA-44 private key")
+	// The PEM label retains the exact variant, including SLH-DSA's hash family.
+	for _, a := range pq.Algorithms() {
+		if block.Type == a.PEMType() {
+			key, err := a.ParsePrivateKey(block.Bytes)
+			if err != nil {
+				return nil, errors.WithMessagef(err, "invalid packed %s private key", a.Name)
+			}
+			return key, nil
 		}
-		return key, nil
 	}
 
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
@@ -77,14 +82,14 @@ func parsePrivateKeyPEM(rawKey []byte) (crypto.PrivateKey, error) {
 	_, isEcdsa := key.(*ecdsa.PrivateKey)
 	_, isEd25519 := key.(ed25519.PrivateKey)
 	if !isEcdsa && !isEd25519 {
-		return nil, errors.New("pem bytes do not contain an ECDSA, Ed25519, or ML-DSA-44 private key")
+		return nil, errors.New("pem bytes do not contain an ECDSA, Ed25519, or supported PQ private key")
 	}
 
 	return key, nil
 }
 
-// GeneratePrivateKey creates an ECDSA P-256, Ed25519, or ML-DSA-44 private
-// key and stores it in keystorePath.
+// GeneratePrivateKey stores a classical or supported PQ enrollment key.
+// PQ PEM labels preserve the variant and the existing ML-DSA-44 format.
 func GeneratePrivateKey(keystorePath string, keyAlg string) (crypto.PrivateKey, error) {
 	var priv crypto.PrivateKey
 	var err error
@@ -94,18 +99,24 @@ func GeneratePrivateKey(keystorePath string, keyAlg string) (crypto.PrivateKey, 
 		priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	case "ed25519":
 		_, priv, err = ed25519.GenerateKey(rand.Reader)
-	case "mldsa44":
-		_, priv, err = mldsa44.GenerateKey(rand.Reader)
 	default:
-		err = errors.Errorf("unsupported key algorithm: %s", keyAlg)
+		if a, ok := pq.Lookup(keyAlg); ok {
+			priv, err = a.GenerateKey()
+		} else {
+			err = errors.Errorf("unsupported key algorithm: %s", keyAlg)
+		}
 	}
 	if err != nil {
 		return nil, errors.WithMessage(err, "failed to generate private key")
 	}
 
 	var pemEncoded []byte
-	if key, ok := priv.(*mldsa44.PrivateKey); ok {
-		pemEncoded = pem.EncodeToMemory(&pem.Block{Type: "ML-DSA-44 PRIVATE KEY", Bytes: key.Bytes()})
+	if a, ok := pq.Lookup(keyAlg); ok {
+		raw, marshalErr := priv.(encoding.BinaryMarshaler).MarshalBinary()
+		if marshalErr != nil {
+			return nil, errors.WithMessage(marshalErr, "failed to marshal PQ private key")
+		}
+		pemEncoded = pem.EncodeToMemory(&pem.Block{Type: a.PEMType(), Bytes: raw})
 	} else {
 		pkcs8Encoded, marshalErr := x509.MarshalPKCS8PrivateKey(priv)
 		if marshalErr != nil {

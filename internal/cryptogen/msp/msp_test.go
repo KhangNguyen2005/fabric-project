@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 
 	"github.com/hyperledger/fabric-lib-go/bccsp/sw"
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/hyperledger/fabric/internal/cryptogen/ca"
 	"github.com/hyperledger/fabric/internal/cryptogen/msp"
 	fabricmsp "github.com/hyperledger/fabric/msp"
@@ -258,4 +260,24 @@ func checkForFile(file string) bool {
 		return false
 	}
 	return true
+}
+
+func TestPQEnrollmentKeepsTLSClassical(t *testing.T) {
+	issuer, err := ca.NewCA(t.TempDir(), "Example", "ca", "", "", "", "", "", "", ECDSA)
+	require.NoError(t, err)
+	for _, a := range pq.Algorithms() {
+		t.Run(a.Name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, msp.GenerateLocalMSP(dir, "peer", nil, issuer, issuer, msp.PEER, true, a.Name))
+			pair, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls", "server.crt"), filepath.Join(dir, "tls", "server.key"))
+			require.NoError(t, err)
+			cert, err := x509.ParseCertificate(pair.Certificate[0])
+			require.NoError(t, err)
+			require.Equal(t, x509.ECDSA, cert.PublicKeyAlgorithm)
+			require.NoError(t, cert.CheckSignatureFrom(issuer.SignCert))
+			for _, ext := range cert.Extensions {
+				require.NotEqual(t, "2.5.29.72", ext.Id.String())
+			}
+		})
+	}
 }

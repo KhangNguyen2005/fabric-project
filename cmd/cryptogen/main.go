@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"text/template"
 
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/hyperledger/fabric/internal/cryptogen/ca"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
 	"github.com/hyperledger/fabric/internal/cryptogen/metadata"
@@ -153,7 +154,8 @@ PeerOrgs:
     #                 NOTE: Two implicit entries are created for you:
     #                     - {{ .CommonName }}
     #                     - {{ .Hostname }}
-    #   PublicKeyAlgorithm: Nodes' enrollment signing algorithm ("ecdsa", "ed25519", or "mldsa44")
+    #   PublicKeyAlgorithm: Nodes' enrollment signing algorithm ("ecdsa", "ed25519", "mldsa44", "mldsa65", "mldsa87",
+    #   or "slh-dsa-{sha2,shake}-{128,192,256}{s,f}"; select one concrete variant)
     # ---------------------------------------------------------------------------
     # Specs:
     #   - Hostname: foo # implicitly "foo.org1.example.com"
@@ -175,7 +177,8 @@ PeerOrgs:
     # You may override the number of nodes (Count), the starting index (Start)
     # or the template used to construct the name (Hostname).
     #
-    # PublicKeyAlgorithm: Hosts' enrollment signing algorithm ("ecdsa", "ed25519", or "mldsa44")
+    # PublicKeyAlgorithm: Hosts' enrollment signing algorithm ("ecdsa", "ed25519", "mldsa44", "mldsa65", "mldsa87",
+    #   or "slh-dsa-{sha2,shake}-{128,192,256}{s,f}"; select one concrete variant)
     #
     # Note: Template and Specs are not mutually exclusive.  You may define both
     # sections and the aggregate nodes will be created for you.  Take care with
@@ -193,7 +196,8 @@ PeerOrgs:
     # "Users"
     # ---------------------------------------------------------------------------
     # Count: The number of user accounts _in addition_ to Admin
-    # PublicKeyAlgorithm: Users' enrollment signing algorithm ("ecdsa", "ed25519", or "mldsa44")
+    # PublicKeyAlgorithm: Users' enrollment signing algorithm ("ecdsa", "ed25519", "mldsa44", "mldsa65", "mldsa87",
+    #   or "slh-dsa-{sha2,shake}-{128,192,256}{s,f}"; select one concrete variant)
     # ---------------------------------------------------------------------------
     Users:
       Count: 1
@@ -463,6 +467,11 @@ func renderNodeSpec(domain string, spec *NodeSpec) error {
 		spec.PublicKeyAlgorithm = ECDSA
 	}
 
+	// Reject misspelled algorithms before generating any identity material.
+	if err := validateEnrollmentAlgorithm(spec.PublicKeyAlgorithm); err != nil {
+		return err
+	}
+
 	// Save off our original, unprocessed SANS entries
 	origSANS := spec.SANS
 
@@ -483,6 +492,15 @@ func renderNodeSpec(domain string, spec *NodeSpec) error {
 }
 
 func renderOrgSpec(orgSpec *OrgSpec, prefix string) error {
+	// Validate selections even when no users or templated nodes are requested.
+	for _, algorithm := range []string{orgSpec.Users.PublicKeyAlgorithm, orgSpec.Template.PublicKeyAlgorithm} {
+		if err := validateEnrollmentAlgorithm(getPublicKeyAlg(algorithm)); err != nil {
+			return err
+		}
+	}
+	if _, ok := pq.Lookup(orgSpec.CA.PublicKeyAlgorithm); ok {
+		return fmt.Errorf("PQ algorithms are supported for enrollment signing keys, not CA keys")
+	}
 	publickKeyAlg := getPublicKeyAlg(orgSpec.Template.PublicKeyAlgorithm)
 	// First process all of our templated nodes
 	for i := 0; i < orgSpec.Template.Count; i++ {
@@ -763,4 +781,15 @@ func getPublicKeyAlg(pubAlgFromConfig string) (publicKeyAlg string) {
 		publicKeyAlg = pubAlgFromConfig
 	}
 	return
+}
+
+// validateEnrollmentAlgorithm accepts certificate-capable PQ variants, not prehash modes.
+func validateEnrollmentAlgorithm(name string) error {
+	if name == ECDSA || name == ED25519 {
+		return nil
+	}
+	if _, ok := pq.Lookup(name); ok {
+		return nil
+	}
+	return fmt.Errorf("unsupported enrollment key algorithm: %s", name)
 }

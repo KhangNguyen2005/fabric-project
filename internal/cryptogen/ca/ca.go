@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -23,8 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
-	"github.com/hyperledger/fabric-lib-go/bccsp"
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
 	fabricmsp "github.com/hyperledger/fabric/msp"
 	"github.com/pkg/errors"
@@ -57,8 +57,9 @@ func NewCA(
 	keyAlg string,
 ) (*CA, error) {
 	var ca *CA
-	if keyAlg == "mldsa44" {
-		return nil, errors.New("ML-DSA-44 is supported for enrollment signing keys, not CA keys")
+	// PQ keys belong to enrollment identities; CA signatures stay classical.
+	if _, ok := pq.Lookup(keyAlg); ok {
+		return nil, errors.New("PQ algorithms are supported for enrollment signing keys, not CA keys")
 	}
 
 	err := os.MkdirAll(baseDir, 0o755)
@@ -148,10 +149,22 @@ func (ca *CA) SignCertificate(
 	subject.OrganizationalUnit = append(subject.OrganizationalUnit, orgUnits...)
 
 	template.Subject = subject
-	if key, ok := pub.(*mldsa44.PublicKey); ok {
-		extension, err := fabricmsp.NewAlternatePublicKeyExtension(bccsp.MLDSA44, key.Bytes())
+	// Classical keys keep their existing certificate path; PQ keys use one extension.
+	switch pub.(type) {
+	case *ecdsa.PublicKey, ed25519.PublicKey, *rsa.PublicKey:
+	default:
+		a, raw, err := pq.MarshalPublicKey(pub)
 		if err != nil {
 			return nil, err
+		}
+		extension, err := fabricmsp.NewAlternatePublicKeyExtension(a.Name, raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, existing := range template.ExtraExtensions {
+			if existing.Id.Equal(extension.Id) {
+				return nil, errors.New("duplicate alternate public key extension")
+			}
 		}
 		template.ExtraExtensions = append(template.ExtraExtensions, extension)
 		certificateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -199,8 +212,13 @@ func computeSKI(privKey crypto.PrivateKey) ([]byte, error) {
 		raw = ecdhKey.Bytes()
 	case ed25519.PrivateKey:
 		raw = kk.Public().(ed25519.PublicKey)
-	case *mldsa44.PrivateKey:
-		raw = kk.Public().(*mldsa44.PublicKey).Bytes()
+	case crypto.Signer:
+		// PQ identifiers hash the same raw public key used in the extension.
+		_, encoded, err := pq.MarshalPublicKey(kk.Public())
+		if err != nil {
+			return nil, err
+		}
+		raw = encoded
 	default:
 	}
 
@@ -312,7 +330,8 @@ func getPublicKey(priv crypto.PrivateKey) crypto.PublicKey {
 		return &kk.PublicKey
 	case ed25519.PrivateKey:
 		return kk.Public()
-	case *mldsa44.PrivateKey:
+	case crypto.Signer:
+		// CIRCL key types expose their public keys through crypto.Signer.
 		return kk.Public()
 	default:
 		panic("unsupported key algorithm")
@@ -329,8 +348,9 @@ func GetSignerFromPrivateKey(priv crypto.PrivateKey) crypto.Signer {
 		return &csp.ED25519Signer{
 			PrivateKey: kk,
 		}
-	case *mldsa44.PrivateKey:
-		return &csp.MLDSA44Signer{PrivateKey: kk}
+	case crypto.Signer:
+		// CIRCL already implements the signer interface for every supported variant.
+		return kk
 	default:
 		panic("unsupported key algorithm")
 	}

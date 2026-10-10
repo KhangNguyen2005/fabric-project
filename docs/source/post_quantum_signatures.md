@@ -9,6 +9,34 @@ public key in the X.509 `subjectAltPublicKeyInfo` extension (OID 2.5.29.72), so
 the CA signature binds that key to the identity. Fabric proposal, endorsement,
 envelope, and configuration signatures use ML-DSA-44.
 
+## Certificate support for other PQ variants
+
+`cryptogen` can issue enrollment certificates containing one alternate public
+key for any of these pure schemes:
+
+- `mldsa44`, `mldsa65`, `mldsa87`;
+- `slh-dsa-sha2-128s`, `slh-dsa-sha2-128f`, `slh-dsa-sha2-192s`,
+  `slh-dsa-sha2-192f`, `slh-dsa-sha2-256s`, `slh-dsa-sha2-256f`;
+- `slh-dsa-shake-128s`, `slh-dsa-shake-128f`, `slh-dsa-shake-192s`,
+  `slh-dsa-shake-192f`, `slh-dsa-shake-256s`, `slh-dsa-shake-256f`.
+
+Use a concrete name in `PublicKeyAlgorithm` for nodes or users. Private keys
+use variant-specific PEM labels; the existing ML-DSA-44 encoding is unchanged.
+CIRCL remains pinned to v1.6.4, which contains all required key APIs.
+The shared registry is in `common/crypto/pq/algorithms.go`.
+
+**Only ML-DSA-44 currently has BCCSP operational signing support.** The other
+variants can be generated and embedded in certificates, but loading them as
+Fabric signing/verifying identities returns an explicit unsupported-provider
+error. This milestone does not enable new transaction signature algorithms.
+
+CA keys and signatures stay classical, and every PQ enrollment selection uses
+separate ECDSA TLS material. Existing certificates must be reissued to add or
+change the extension; editing a signed certificate invalidates its signature.
+The extension identifies one variant, not multiple keys or prehash modes.
+Malformed or duplicate extensions are rejected without classical fallback.
+Administrator algorithm selection and Fabric CA issuance remain unchanged.
+
 ## Select ML-DSA-44
 
 Keep the organization CA on ECDSA and select `mldsa44` for peers, orderers, or

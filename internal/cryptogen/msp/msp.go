@@ -14,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/hyperledger/fabric/common/crypto/pq"
 	"github.com/hyperledger/fabric/internal/cryptogen/ca"
 	"github.com/hyperledger/fabric/internal/cryptogen/csp"
 	fabricmsp "github.com/hyperledger/fabric/msp"
@@ -141,7 +141,8 @@ func GenerateLocalMSP(
 
 	// generate private key
 	tlsKeyAlg := keyAlg
-	if tlsKeyAlg == "mldsa44" {
+	// Every PQ enrollment choice keeps a separate ECDSA TLS key.
+	if _, ok := pq.Lookup(tlsKeyAlg); ok {
 		tlsKeyAlg = "ecdsa"
 	}
 	tlsPrivKey, err := csp.GeneratePrivateKey(tlsDir, tlsKeyAlg)
@@ -287,7 +288,8 @@ func getPublicKey(priv crypto.PrivateKey) crypto.PublicKey {
 		return &kk.PublicKey
 	case ed25519.PrivateKey:
 		return kk.Public()
-	case *mldsa44.PrivateKey:
+	case crypto.Signer:
+		// CIRCL provides this interface for ML-DSA and SLH-DSA keys.
 		return kk.Public()
 	default:
 		panic("unsupported key algorithm")

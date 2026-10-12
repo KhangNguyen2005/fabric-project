@@ -18,6 +18,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cloudflare/circl/sign"
+	"github.com/hyperledger/fabric-lib-go/bccsp/pq"
 	"github.com/hyperledger/fabric-lib-go/bccsp/utils"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
 	"github.com/hyperledger/fabric/common/util"
@@ -48,33 +50,26 @@ func (si *Signer) Serialize() ([]byte, error) {
 
 // NewSigner creates a new Signer out of the given configuration
 func NewSigner(conf Config) (*Signer, error) {
-	sId, err := serializeIdentity(conf.IdentityPath, conf.MSPID)
+	certificatePEM, err := os.ReadFile(conf.IdentityPath)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	key, err := loadPrivateKey(conf.KeyPath)
+	if err := validateEnrollmentCertificate(certificatePEM); err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(certificatePEM)
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, err := loadPrivateKey(conf.KeyPath, cert)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	return &Signer{
-		Creator: sId,
+		Creator: protoutil.MarshalOrPanic(&msp.SerializedIdentity{Mspid: conf.MSPID, IdBytes: certificatePEM}),
 		key:     key,
 	}, nil
-}
-
-func serializeIdentity(clientCert string, mspID string) ([]byte, error) {
-	b, err := os.ReadFile(clientCert)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	if err := validateEnrollmentCertificate(b); err != nil {
-		return nil, err
-	}
-	sId := &msp.SerializedIdentity{
-		Mspid:   mspID,
-		IdBytes: b,
-	}
-	return protoutil.MarshalOrPanic(sId), nil
 }
 
 func validateEnrollmentCertificate(b []byte) error {
@@ -95,21 +90,28 @@ func validateEnrollmentCertificate(b []byte) error {
 
 func (si *Signer) Sign(msg []byte) ([]byte, error) {
 	switch key := si.key.(type) {
-	// Fabric only supports ECDSA and ed25519 at the moment.
+	// Classical signing behavior is preserved.
 	case *ecdsa.PrivateKey:
 		digest := util.ComputeSHA256(msg)
 		return signECDSA(si.key.(*ecdsa.PrivateKey), digest)
 	case ed25519.PrivateKey:
 		return ed25519.Sign(si.key.(ed25519.PrivateKey), msg), nil
+	case sign.PrivateKey:
+		// Pure PQ schemes receive the full message and an empty context.
+		return key.Sign(rand.Reader, msg, crypto.Hash(0))
 	default:
 		return nil, errors.Errorf("found unknown private key type (%T) in msg signing", key)
 	}
 }
 
-func loadPrivateKey(file string) (crypto.PrivateKey, error) {
+func loadPrivateKey(file string, cert *x509.Certificate) (crypto.PrivateKey, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return nil, errors.WithStack(err)
+	}
+	// A PQ certificate requires the matching PQ key; malformed extensions fail closed.
+	if key, found, err := pq.PrivateKeyFromPEM(cert, b); found || err != nil {
+		return key, err
 	}
 	bl, _ := pem.Decode(b)
 	if bl == nil {

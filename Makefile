@@ -363,6 +363,8 @@ ccaasbuilder-clean/%:
 	cd ccaas_builder &&	rm -rf $(strip $(platform))
 
 .PHONY: ccaasbuilder
+# This module and its test subprocesses use dependencies without a vendor tree.
+ccaasbuilder/%: override export GOFLAGS := $(filter-out -mod=%,$(GOFLAGS)) -mod=readonly
 ccaasbuilder/%: ccaasbuilder-clean
 	$(eval platform = $(patsubst ccaasbuilder/%,%,$@) )
 	$(eval GOOS = $(word 1,$(subst -, ,$(platform))))

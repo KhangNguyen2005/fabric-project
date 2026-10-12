@@ -71,6 +71,11 @@ type UsersSpec struct {
 	PublicKeyAlgorithm string `yaml:"PublicKeyAlgorithm"`
 }
 
+// AdminSpec selects the enrollment key for the single organization administrator.
+type AdminSpec struct {
+	PublicKeyAlgorithm string `yaml:"PublicKeyAlgorithm"`
+}
+
 type OrgSpec struct {
 	Name          string       `yaml:"Name"`
 	Domain        string       `yaml:"Domain"`
@@ -79,6 +84,7 @@ type OrgSpec struct {
 	Template      NodeTemplate `yaml:"Template"`
 	Specs         []NodeSpec   `yaml:"Specs"`
 	Users         UsersSpec    `yaml:"Users"`
+	Admin         AdminSpec    `yaml:"Admin"`
 }
 
 type Config struct {
@@ -97,6 +103,10 @@ OrdererOrgs:
   - Name: Orderer
     Domain: example.com
     EnableNodeOUs: false
+
+    # Admin enrollment algorithm; omitted defaults to ecdsa.
+    # Admin:
+    #   PublicKeyAlgorithm: mldsa65
 
     # ---------------------------------------------------------------------------
     # "Specs" - See PeerOrgs below for complete description
@@ -132,6 +142,10 @@ PeerOrgs:
     #    PublicKeyAlgorithm: ecdsa # CA's key algorithm ("ecdsa" or "ed25519")
 
     # ---------------------------------------------------------------------------
+    # Admin enrollment algorithm; independent of Users and the classical CA.
+    # Admin:
+    #   PublicKeyAlgorithm: mldsa65
+
     # "Specs"
     # ---------------------------------------------------------------------------
     # Uncomment this section to enable the explicit definition of hosts in your
@@ -329,7 +343,7 @@ func extendPeerOrg(orgSpec OrgSpec) {
 	adminUser := NodeSpec{
 		isAdmin:            true,
 		CommonName:         fmt.Sprintf("%s@%s", adminBaseName, orgName),
-		PublicKeyAlgorithm: ECDSA,
+		PublicKeyAlgorithm: getPublicKeyAlg(orgSpec.Admin.PublicKeyAlgorithm),
 	}
 	// copy the admin cert to each of the org's peer's MSP admincerts
 	for _, spec := range orgSpec.Specs {
@@ -381,7 +395,7 @@ func extendOrdererOrg(orgSpec OrgSpec) {
 	adminUser := NodeSpec{
 		isAdmin:            true,
 		CommonName:         fmt.Sprintf("%s@%s", adminBaseName, orgName),
-		PublicKeyAlgorithm: ECDSA,
+		PublicKeyAlgorithm: getPublicKeyAlg(orgSpec.Admin.PublicKeyAlgorithm),
 	}
 
 	for _, spec := range orgSpec.Specs {
@@ -493,7 +507,7 @@ func renderNodeSpec(domain string, spec *NodeSpec) error {
 
 func renderOrgSpec(orgSpec *OrgSpec, prefix string) error {
 	// Validate selections even when no users or templated nodes are requested.
-	for _, algorithm := range []string{orgSpec.Users.PublicKeyAlgorithm, orgSpec.Template.PublicKeyAlgorithm} {
+	for _, algorithm := range []string{orgSpec.Users.PublicKeyAlgorithm, orgSpec.Template.PublicKeyAlgorithm, orgSpec.Admin.PublicKeyAlgorithm} {
 		if err := validateEnrollmentAlgorithm(getPublicKeyAlg(algorithm)); err != nil {
 			return err
 		}
@@ -593,7 +607,7 @@ func generatePeerOrg(baseDir string, orgSpec OrgSpec) {
 	adminUser := NodeSpec{
 		isAdmin:            true,
 		CommonName:         fmt.Sprintf("%s@%s", adminBaseName, orgName),
-		PublicKeyAlgorithm: ECDSA,
+		PublicKeyAlgorithm: getPublicKeyAlg(orgSpec.Admin.PublicKeyAlgorithm),
 	}
 
 	users = append(users, adminUser)
@@ -700,7 +714,7 @@ func generateOrdererOrg(baseDir string, orgSpec OrgSpec) {
 	adminUser := NodeSpec{
 		isAdmin:            true,
 		CommonName:         fmt.Sprintf("%s@%s", adminBaseName, orgName),
-		PublicKeyAlgorithm: ECDSA,
+		PublicKeyAlgorithm: getPublicKeyAlg(orgSpec.Admin.PublicKeyAlgorithm),
 	}
 
 	// generate an admin for the orderer org

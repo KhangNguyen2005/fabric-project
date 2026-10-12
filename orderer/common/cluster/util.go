@@ -10,10 +10,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	crand "crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +30,7 @@ import (
 
 	"github.com/hyperledger/fabric-config/protolator"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
+	"github.com/hyperledger/fabric-lib-go/bccsp/pq"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
@@ -710,7 +714,8 @@ func GetTLSSessionBinding(ctx context.Context, bindingPayload []byte) ([]byte, e
 	return tlsBinding, nil
 }
 
-func VerifySignature(identity, msgHash, signature []byte) error {
+// VerifySignature takes a full authentication message, hashing only for ECDSA.
+func VerifySignature(identity, msg, signature []byte) error {
 	block, _ := pem.Decode(identity)
 	if block == nil {
 		return errors.New("pem decoding failed")
@@ -721,12 +726,29 @@ func VerifySignature(identity, msgHash, signature []byte) error {
 		return errors.Wrap(err, "key extraction failed")
 	}
 
-	pubKey, isECDSA := cert.PublicKey.(*ecdsa.PublicKey)
-	if !isECDSA {
-		return errors.New("not valid public key")
+	name, raw, found, err := pq.AlternatePublicKey(cert)
+	if err != nil {
+		return err
 	}
-
-	validSignature := ecdsa.VerifyASN1(pubKey, msgHash, signature)
+	var validSignature bool
+	if found {
+		// The configured enrollment certificate binds the exact PQ verification key.
+		a, _ := pq.Lookup(name)
+		key, err := a.Scheme().UnmarshalBinaryPublicKey(raw)
+		if err != nil {
+			return err
+		}
+		validSignature = len(signature) == a.Scheme().SignatureSize() && a.Scheme().Verify(key, msg, signature, nil)
+	} else {
+		switch key := cert.PublicKey.(type) {
+		case *ecdsa.PublicKey:
+			validSignature = ecdsa.VerifyASN1(key, SHA256Digest(msg), signature)
+		case ed25519.PublicKey:
+			validSignature = ed25519.Verify(key, msg, signature)
+		default:
+			return errors.New("not valid public key")
+		}
+	}
 
 	if !validSignature {
 		return errors.New("signature invalid")
@@ -835,6 +857,18 @@ func ExtractPublicKeyFromCert(der []byte) ([]byte, error) {
 		return nil, errors.Wrap(err, "failed to parse certificate")
 	}
 
+	// Match BFT membership by the operational key, not the classical placeholder.
+	name, raw, found, err := pq.AlternatePublicKey(cert)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		a, _ := pq.Lookup(name)
+		return asn1.Marshal(struct {
+			Algorithm pkix.AlgorithmIdentifier
+			PublicKey asn1.BitString
+		}{pkix.AlgorithmIdentifier{Algorithm: a.OID()}, asn1.BitString{Bytes: raw, BitLength: len(raw) * 8}})
+	}
 	return x509.MarshalPKIXPublicKey(cert.PublicKey)
 }
 

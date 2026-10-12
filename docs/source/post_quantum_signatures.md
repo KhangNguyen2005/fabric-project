@@ -36,16 +36,38 @@ reject nonzero hash options. New key identifiers include the algorithm name to
 distinguish SLH-DSA variants; MLDSA44 retains its legacy identifier.
 MSP rejects private keys that disagree with the enrollment certificate.
 
-This does not convert every network signature path. Standalone discovery and
-Gateway signers, direct BFT authentication signing, administrator selection,
-mandatory PQ enforcement, and HSM support remain separate work.
+The discovery CLI signer and the asset-transfer-basic Go Gateway sample also
+load PQ enrollment keys and sign full messages. The Gateway sample selects
+`hash.NONE` for PQ and Ed25519, retaining SHA-256 for ECDSA. Other Gateway
+applications must adopt equivalent key loading and hash selection.
+
+BFT cluster authentication verifies full messages with the configured PQ key;
+ECDSA authentication retains SHA-256. BFT membership comparisons use the PQ
+algorithm and key when the extension is present, including after certificate
+renewal. TLS transport and its session-binding mechanism remain unchanged.
+Mandatory PQ enforcement and HSM support remain separate work.
 
 CA keys and signatures stay classical, and every PQ enrollment selection uses
 separate ECDSA TLS material. Existing certificates must be reissued to add or
 change the extension; editing a signed certificate invalidates its signature.
 The extension identifies one variant, not multiple keys or prehash modes.
 Malformed or duplicate extensions are rejected without classical fallback.
-Administrator algorithm selection and Fabric CA issuance remain unchanged.
+Fabric CA issuance remains separate work.
+
+## Administrator enrollment keys
+
+Set `Admin.PublicKeyAlgorithm` independently in each peer or orderer organization:
+
+```yaml
+Admin:
+  PublicKeyAlgorithm: mldsa65
+```
+
+It accepts the same algorithms as node/user enrollment keys and defaults to
+ECDSA when omitted. The CA remains classical. Both NodeOU-based administrators
+and explicit `admincerts` receive the selected key. `cryptogen extend` preserves
+existing administrator identities; changing this setting does not rotate their
+keys or update an existing channel's administrator policy.
 
 ## Select ML-DSA-44
 
@@ -59,6 +81,8 @@ PeerOrgs:
     EnableNodeOUs: true
     CA:
       PublicKeyAlgorithm: ecdsa
+    Admin:
+      PublicKeyAlgorithm: mldsa44
     Template:
       Count: 1
       PublicKeyAlgorithm: mldsa44
@@ -116,7 +140,8 @@ transaction rates before production use.
 ## Focused tests and benchmarks
 
 ```text
-go test -mod=vendor ./msp ./internal/cryptogen/... ./cmd/cryptogen
+go test -mod=vendor ./msp ./internal/cryptogen/... ./cmd/cryptogen ./cmd/common/signer
+go test -mod=vendor ./orderer/common/cluster -run 'TestPQClusterAuthentication|TestCompareCertPublicKeys'
 go test -mod=vendor -run '^$' ./cmd/peer ./cmd/orderer ./cmd/configtxgen
 go test -mod=mod ./bccsp/sw -run '^$' -bench BenchmarkMLDSA44 -benchmem
 ```
@@ -132,3 +157,9 @@ vendored build. Run library tests from Fabric with
 Before sharing a standalone build, commit and publish the library changes, pin
 that fork revision in the replacement, then regenerate vendor. Library source
 and tests must be committed in the library repository separately from Fabric.
+
+The Go Gateway sample has a separate module in
+`fabric-samples/asset-transfer-basic/application-gateway-go`. It also references
+the sibling library clone; pin its replacement to the same published library
+revision before sharing. Its `go test ./...` runs offline signing tests; the
+existing transaction load test remains opt-in and requires a running network.

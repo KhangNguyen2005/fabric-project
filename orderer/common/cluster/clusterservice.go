@@ -172,7 +172,8 @@ func (s *ClusterService) VerifyAuthRequest(stream orderer.ClusterNodeService_Ste
 		return nil, errors.Errorf("node id mismatch")
 	}
 
-	err = VerifySignature(fromIdentity, SHA256Digest(msg), authReq.Signature)
+	// Verification selects full-message PQ or classical hashing from the enrollment key.
+	err = VerifySignature(fromIdentity, msg, authReq.Signature)
 	if err != nil {
 		return nil, errors.Wrap(err, "signature mismatch")
 	}

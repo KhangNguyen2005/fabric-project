@@ -57,6 +57,7 @@ COUCHDB_VER ?= 3.4.2
 MAKEFLAGS += --no-builtin-rules
 
 BUILD_DIR ?= build
+LIBOQS_PREFIX ?= $(abspath $(BUILD_DIR)/liboqs)
 
 EXTRA_VERSION ?= $(shell git rev-parse --short HEAD)
 PROJECT_VERSION=$(FABRIC_VER)-snapshot-$(EXTRA_VERSION)
@@ -226,6 +227,23 @@ protos: gotool.protoc-gen-go ## Generate all protobuf artifacts based on .proto 
 .PHONY: native
 native: $(RELEASE_EXES) ## Ensures all native binaries are available
 
+# Keep native dependencies in the ignored build tree; ordinary builds stay unchanged.
+.PHONY: liboqs native-pq test-pq docker-pq
+liboqs: $(LIBOQS_PREFIX)/lib/pkgconfig/liboqs.pc ## Builds the pinned Falcon dependency
+
+$(LIBOQS_PREFIX)/lib/pkgconfig/liboqs.pc: scripts/build-liboqs.sh
+	scripts/build-liboqs.sh "$(LIBOQS_PREFIX)"
+
+native-pq: liboqs ## Builds all native binaries with CIRCL and liboqs signatures
+	CGO_ENABLED=1 PKG_CONFIG_PATH="$(LIBOQS_PREFIX)/lib/pkgconfig:$(PKG_CONFIG_PATH)" $(MAKE) -B native GO_TAGS="$(GO_TAGS) liboqs"
+
+test-pq: liboqs ## Tests PQ identities and cluster authentication
+	CGO_ENABLED=1 PKG_CONFIG_PATH="$(LIBOQS_PREFIX)/lib/pkgconfig:$(PKG_CONFIG_PATH)" go test -mod=vendor -tags "$(GO_TAGS) liboqs" ./msp ./internal/cryptogen/... ./cmd/cryptogen ./cmd/common/signer
+	CGO_ENABLED=1 PKG_CONFIG_PATH="$(LIBOQS_PREFIX)/lib/pkgconfig:$(PKG_CONFIG_PATH)" go test -mod=vendor -tags "$(GO_TAGS) liboqs" ./orderer/common/cluster -run 'TestPQClusterAuthentication|TestCompareCertPublicKeys'
+
+docker-pq: ## Builds the peer, orderer, and tools images with Falcon enabled
+	$(MAKE) -B peer-docker orderer-docker tools-docker GO_TAGS="$(GO_TAGS) liboqs"
+
 .PHONY: tools
 tools: $(TOOLS_EXES) ## Builds all tools
 
@@ -245,10 +263,15 @@ docker: $(RELEASE_IMAGES:%=%-docker) ccaasbuilder ## Builds all docker images
 .PHONY: $(RELEASE_IMAGES:%=%-docker)
 $(RELEASE_IMAGES:%=%-docker): %-docker: $(BUILD_DIR)/images/%/$(DUMMY) ## Builds a docker image
 
+.PHONY: tools-docker
+tools-docker: $(BUILD_DIR)/images/tools/$(DUMMY) ## Builds the tools image
+
 $(BUILD_DIR)/images/baseos/$(DUMMY):  BUILD_CONTEXT=images/baseos
 $(BUILD_DIR)/images/ccenv/$(DUMMY):   BUILD_CONTEXT=images/ccenv
-$(BUILD_DIR)/images/peer/$(DUMMY):    BUILD_ARGS=--build-arg GO_TAGS=${GO_TAGS}
-$(BUILD_DIR)/images/orderer/$(DUMMY): BUILD_ARGS=--build-arg GO_TAGS=${GO_TAGS}
+# Quote the tags so multiple Go build tags reach Docker as one argument.
+$(BUILD_DIR)/images/peer/$(DUMMY):    BUILD_ARGS=--build-arg 'GO_TAGS=$(GO_TAGS)'
+$(BUILD_DIR)/images/orderer/$(DUMMY): BUILD_ARGS=--build-arg 'GO_TAGS=$(GO_TAGS)'
+$(BUILD_DIR)/images/tools/$(DUMMY):  BUILD_ARGS=--build-arg 'GO_TAGS=$(GO_TAGS)'
 
 $(BUILD_DIR)/images/%/$(DUMMY):
 	@echo "Building Docker image $(DOCKER_NS)/fabric-$* with Ubuntu version $(UBUNTU_VER)"

@@ -129,4 +129,4 @@ require (
 )
 
 // Local PQ development; regenerate vendor after changing this library.
-replace github.com/hyperledger/fabric-lib-go => ../fabric-lib-go
+replace github.com/hyperledger/fabric-lib-go => github.com/siddkapo/fabric-lib-go v1.1.4-0.20261013061043-5a44fa68d859

@@ -738,7 +738,7 @@ func VerifySignature(identity, msg, signature []byte) error {
 		if err != nil {
 			return err
 		}
-		validSignature = len(signature) == a.Scheme().SignatureSize() && a.Scheme().Verify(key, msg, signature, nil)
+		validSignature = pq.ValidSignatureSize(a.Scheme(), len(signature)) && a.Scheme().Verify(key, msg, signature, nil)
 	} else {
 		switch key := cert.PublicKey.(type) {
 		case *ecdsa.PublicKey:

@@ -93,6 +93,9 @@ type Config struct {
 }
 
 var defaultConfig = `
+# With a liboqs-enabled binary, enrollment algorithms also include falcon-512,
+# falcon-1024, falcon-padded-512 and falcon-padded-1024. CA keys stay classical.
+
 # ---------------------------------------------------------------------------
 # "OrdererOrgs" - Definition of organizations managing orderer nodes
 # ---------------------------------------------------------------------------

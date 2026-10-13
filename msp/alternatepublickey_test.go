@@ -21,7 +21,7 @@ func TestAlternatePublicKeyVariants(t *testing.T) {
 	require.NoError(t, err)
 	m := &bccspmsp{bccsp: provider}
 	algorithms := pq.Algorithms()
-	require.Len(t, algorithms, 15)
+	require.GreaterOrEqual(t, len(algorithms), 15)
 	for i, a := range algorithms {
 		t.Run(a.Name, func(t *testing.T) {
 			key, err := a.GenerateKey()
@@ -35,7 +35,10 @@ func TestAlternatePublicKeyVariants(t *testing.T) {
 			var info alternatePublicKeyInfo
 			_, err = asn1.Unmarshal(ext.Value, &info)
 			require.NoError(t, err)
-			require.Equal(t, asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17 + i}, info.Algorithm.Algorithm)
+			require.Equal(t, a.OID(), info.Algorithm.Algorithm)
+			if i < 15 { // Existing CIRCL certificate OIDs must remain unchanged.
+				require.Equal(t, asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17 + i}, info.Algorithm.Algorithm)
+			}
 			cert := &x509.Certificate{Extensions: []pkix.Extension{ext}}
 			name, decoded, found, err := alternatePublicKey(cert)
 			require.NoError(t, err)

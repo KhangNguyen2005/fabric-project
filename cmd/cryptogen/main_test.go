@@ -54,7 +54,13 @@ func TestPQAlgorithmSelection(t *testing.T) {
 
 // Administrators may select PQ independently of users and retain their key on extend.
 func TestAdminEnrollmentAlgorithms(t *testing.T) {
-	for _, algorithm := range []string{ECDSA, "MLDSA65", "SLH-DSA-SHA2-128f"} {
+	algorithms := []string{ECDSA, "MLDSA65", "SLH-DSA-SHA2-128f"}
+	for _, a := range pq.Algorithms() {
+		if strings.HasPrefix(a.Name, "Falcon-") {
+			algorithms = append(algorithms, a.Name)
+		}
+	}
+	for _, algorithm := range algorithms {
 		for _, peerOrg := range []bool{true, false} {
 			for _, nodeOUs := range []bool{true, false} {
 				t.Run(fmt.Sprintf("%s/peer=%t/ous=%t", algorithm, peerOrg, nodeOUs), func(t *testing.T) {

@@ -109,7 +109,7 @@ func TestPQClusterAuthentication(t *testing.T) {
 			require.False(t, equal)
 
 			differentRaw := append([]byte(nil), raw...)
-			differentRaw[0] ^= 1
+			differentRaw[len(differentRaw)-1] ^= 1
 			differentExt, err := fabricmsp.NewAlternatePublicKeyExtension(a.Name, differentRaw)
 			require.NoError(t, err)
 			equal, err = cluster.CompareCertPublicKeys(source, certificate([]pkix.Extension{differentExt}, &classical.PublicKey))

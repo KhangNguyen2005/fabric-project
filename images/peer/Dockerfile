@@ -20,7 +20,7 @@
 # Build image
 ###############################################################################
 
-ARG UBUNTU_VER
+ARG UBUNTU_VER=24.04
 FROM ubuntu:${UBUNTU_VER} AS builder
 
 ARG TARGETARCH
@@ -40,7 +40,13 @@ ENV PATH="/usr/local/go/bin:$PATH"
 
 ADD . .
 
-RUN make peer GO_TAGS=${GO_TAGS} FABRIC_VER=${FABRIC_VER}
+# Falcon is opt-in; link the pinned liboqs statically into tagged binaries.
+RUN if echo "${GO_TAGS}" | grep -qw liboqs; then \
+        apt-get update && apt-get install -y cmake pkg-config && \
+        scripts/build-liboqs.sh /usr/local; \
+    fi
+
+RUN make peer GO_TAGS="${GO_TAGS}" FABRIC_VER="${FABRIC_VER}"
 RUN make ccaasbuilder
 
 
@@ -48,7 +54,7 @@ RUN make ccaasbuilder
 # Runtime image
 ###############################################################################
 
-ARG UBUNTU_VER
+ARG UBUNTU_VER=24.04
 FROM ubuntu:${UBUNTU_VER}
 
 ARG TARGETOS

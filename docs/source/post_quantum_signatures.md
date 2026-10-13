@@ -54,6 +54,13 @@ The extension identifies one variant, not multiple keys or prehash modes.
 Malformed or duplicate extensions are rejected without classical fallback.
 Fabric CA issuance remains separate work.
 
+## Optional liboqs Falcon backend
+
+Falcon-512, Falcon-1024, Falcon-padded-512 and Falcon-padded-1024 use the same
+certificate, BCCSP, MSP, cryptogen, discovery, Gateway sample, and BFT paths in
+`liboqs`-tagged builds. See [Falcon build and encoding instructions](falcon_signatures.md)
+for the native dependency, experimental OIDs, and versioned private-key format.
+
 ## Administrator enrollment keys
 
 Set `Admin.PublicKeyAlgorithm` independently in each peer or orderer organization:
